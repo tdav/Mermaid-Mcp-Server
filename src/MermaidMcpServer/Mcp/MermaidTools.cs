@@ -29,9 +29,9 @@ public sealed class MermaidTools
     }
 
     [McpServerTool(Name = "render_mermaid")]
-    [Description("Render a Mermaid diagram. Supports ~18 Mermaid diagram types. format='code' returns the source plus a shareable preview URL; 'svg' returns SVG markup; 'png' returns a rendered image.")]
+    [Description("Render a Mermaid diagram or a stockchart. format='code' returns the source and a shareable preview URL; 'svg' returns SVG markup; 'png' returns a base64-encoded PNG.")]
     public async Task<string> RenderMermaid(
-        [Description("Mermaid diagram source code.")] string code,
+        [Description("Mermaid source, or stockchart followed by CSV with the header date,open,high,low,close,volume and ISO dates (yyyy-MM-dd).")] string code,
         [Description("Output format: code | svg | png. Default: code.")] string format = "code")
     {
         if (string.Equals(format, "code", StringComparison.OrdinalIgnoreCase))
@@ -54,16 +54,14 @@ public sealed class MermaidTools
         }
         catch (Exception e) when (e is not McpException)
         {
-            // Без McpException SDK отдаёт клиенту только «An error occurred invoking ...»,
-            // и причину (например, нет нативной libSkiaSharp на сервере) видно лишь в логах.
             throw new McpException($"Render to '{format}' failed: {e.GetType().Name}: {e.Message}", e);
         }
     }
 
     [McpServerTool(Name = "validate_mermaid")]
-    [Description("Validate Mermaid diagram syntax. Supports ~18 Mermaid diagram types. Requires server-side rendering to be enabled.")]
+    [Description("Validate Mermaid or stockchart source. Requires server-side rendering to be enabled.")]
     public async Task<string> ValidateMermaid(
-        [Description("Mermaid diagram source code.")] string code)
+        [Description("Mermaid diagram or stockchart source.")] string code)
     {
         if (!this.rendering.EnableServerRender)
             return DisabledMessage;

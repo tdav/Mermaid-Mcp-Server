@@ -30,9 +30,9 @@ public sealed class MermaidFileTools
     }
 
     [McpServerTool(Name = "generate_mermaid_file")]
-    [Description("Render a Mermaid diagram to a PNG or SVG file on the server and return a permanent URL to it. Store the URL and embed it in documents (Markdown image, <img src>); the browser fetches the file from that URL.")]
+    [Description("Render a Mermaid diagram or a stockchart to a PNG or SVG file on the server and return a permanent URL to embed it in documents.")]
     public async Task<string> GenerateMermaidFile(
-        [Description("Mermaid diagram source code.")] string code,
+        [Description("Mermaid diagram or stockchart source.")] string code,
         [Description("File format: png | svg. Default: png.")] string format = "png")
     {
         if (!this.rendering.EnableServerRender)

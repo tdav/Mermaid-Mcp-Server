@@ -1,13 +1,14 @@
 # MermaidMcpServer
 
 Сервер рендеринга Mermaid-диаграмм с двухпанельным веб-UI (слева код, справа диаграмма)
-и встроенным MCP-сервером (Streamable HTTP). Рендер в браузере — `mermaid.js`;
-генерация кода — `FoggyBalrog.MermaidDotNet`; опциональный серверный рендер в SVG/PNG — `Mermaider` (чистый .NET, без Chromium).
+и встроенным MCP-сервером (Streamable HTTP). Meziantou.Framework обрабатывает Mermaid,
+генерирует код диаграмм и строит SVG и PNG из одной схемы размещения.
 
 ## Возможности
-- Двухпанельный редактор: `<textarea>` (col-span-2) + канва (col-span-10), HTMX + Tailwind.
-- Тёмная/светлая темы (дизайн-система «The Precision Instrument», импорт из DESIGN.json/DESIGN.md).
-- MCP-сервер (Streamable HTTP, `/mcp`) с поддержкой ~18 типов диаграмм Mermaid.
+- Двухпанельный редактор с предпросмотром, светлой и тёмной темой и скачиванием SVG и PNG.
+- В XY-диаграммах столбцы в общей позиции выводятся рядом. Подписи значений отображаются там, где им хватает места.
+- Биржевой график со свечами OHLC и объёмом на отдельных панелях с общей осью дат.
+- MCP-сервер (Streamable HTTP, `/mcp`) с [типами диаграмм Meziantou.Framework.Mermaid](https://framework.meziantou.net/api/Meziantou.Framework.Mermaid.MermaidDocument.html#Meziantou_Framework_Mermaid_MermaidDocument_SupportedDiagramTypes).
 
 ## Запуск
 ```bash
@@ -45,11 +46,11 @@ claude mcp add --transport http mermaid http://localhost:5000/mcp
 закрытие окна). Сервер (`dotnet run`) должен быть запущен до старта клиента.
 
 ### Инструменты
-- `render_mermaid(code, format=code|svg|png)` — предпросмотр/рендер. Поддержка ~18 типов диаграмм.
+- `render_mermaid(code, format=code|svg|png)` возвращает ссылку на предпросмотр, SVG или PNG в Base64.
 - `generate_mermaid_file(code, format=png|svg)` — рендерит файл на сервере и возвращает
   постоянную ссылку `{PublicBaseUrl}/files/{GUID}.png|svg` для вставки в документы.
-- `validate_mermaid(code)` — проверка синтаксиса (требует серверного рендера).
-- `create_flowchart(...)` и другие билдеры (добавляются по фазам).
+- `validate_mermaid(code)` проверяет исходник Mermaid или `stockchart`.
+- `create_flowchart(...)` строит исходник Mermaid по списку узлов и связей.
 
 ### Файлы генерации (`GET /files/{name}`)
 `generate_mermaid_file` пишет файл в `Rendering:OutputDirectory` (по умолчанию `.`) и кладёт его
@@ -59,20 +60,35 @@ claude mcp add --transport http mermaid http://localhost:5000/mcp
 приложения, который подменяется при каждом обновлении. Реверс-прокси должен пропускать
 `/mcp` и `/files/`.
 
-Поддерживаемые типы (~18): flowchart, sequence, class, state, ER, user journey, gantt,
-git graph, mind map, kanban, packet, pie, quadrant, requirement, timeline, sankey, xy, block.
-
 ## Серверный рендер (SVG/PNG)
-Выключен по умолчанию. Включить: в `appsettings.json` → `"Rendering": { "EnableServerRender": true }`.
-Рендер чисто управляемый (`Mermaider` → SVG, `Svg.Skia`/SkiaSharp → PNG): ни браузера, ни
-загрузки Chromium, ни дочернего процесса. Веб-preview по-прежнему рисует `mermaid.js` в браузере
-(все ~18 типов); серверный рендер покрывает поднабор типов Mermaider (flowchart, sequence,
-class, state, ER, pie, quadrant, timeline, git graph, mind map и др.).
+Сервер строит сцену Meziantou.Framework и сохраняет её как SVG или PNG через
+`Meziantou.Framework.Imaging.VectorGraphics`. Встроенные шрифты Liberation Sans поддерживают
+кириллицу и латиницу. Рендеринг работает на .NET без Chromium, SkiaSharp и установки системных шрифтов.
 
-## Офлайн Tailwind (опционально)
-По умолчанию используется Tailwind Play-CDN. Для офлайна соберите статический `app.css`
-standalone-бинарём Tailwind и подключите вместо CDN-скрипта в `wwwroot/index.html`.
+В `appsettings.json` параметр `Rendering:EnableServerRender` включён. Он управляет экспортом
+и валидацией через MCP. Веб-редактор отправляет форму с полем `code` и необязательным полем
+`theme=dark` на `POST /render` для предпросмотра. `POST /render/svg` и `POST /render/png` отдают
+готовые файлы с теми же параметрами. Максимальный размер исходника составляет 50 000 символов,
+а размер изображения ограничен 8192 пикселями по стороне и 16 мегапикселями суммарно.
 
+### Биржевой график
+
+Выберите **Stock price and volume** в списке примеров или передайте тот же исходник в MCP.
+`stockchart` — расширение этого сервера с одной строкой на торговую сессию. Даты указываются
+в формате `yyyy-MM-dd`, числа используют точку как десятичный разделитель. Сервер сортирует
+сессии по дате и отклоняет дубликаты, неверный диапазон OHLC и отрицательный объём.
+
+```text
+stockchart
+date,open,high,low,close,volume
+2026-07-06,100,108,97,105,1200000
+2026-07-07,105,109,99,101,1600000
+2026-07-08,101,110,100,108,1450000
+```
+
+Исходники компонентов и примеры доступны в документации [Mermaid](https://framework.meziantou.net/mermaid/introduction.html),
+[Charts](https://framework.meziantou.net/charts/introduction.html) и [XY charts](https://framework.meziantou.net/mermaid/charts/xy-charts.html).
+Шрифты поставляются по [SIL Open Font License](src/MermaidMcpServer/Rendering/Fonts/LICENSE).
 
 ## Автодеплой на Linux-сервер
 Один запуск от root ставит сервис и автообновление (таймер раз в 5 минут подтягивает

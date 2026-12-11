@@ -96,16 +96,6 @@ preflight() {
     id -u "$RUN_USER" >/dev/null 2>&1 \
         || { useradd --system --no-create-home --shell /usr/sbin/nologin "$RUN_USER"; info "создан пользователь $RUN_USER"; }
 
-    # PNG рисует SkiaSharp. Mermaider меряет подписи метриками шрифта Inter; без него
-    # подставляется более широкий DejaVu, и текст вылезает за рамки блоков. На минимальном
-    # сервере шрифтов нет вовсе — тогда PNG выходит без текста. libfontconfig1 нужна
-    # libSkiaSharp.so на x64. Не критично для запуска сервиса, поэтому только предупреждение.
-    if command -v apt-get >/dev/null && ! dpkg -s fonts-inter libfontconfig1 >/dev/null 2>&1; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends fonts-inter libfontconfig1 >/dev/null \
-            && info "установлены fonts-inter, libfontconfig1 (для PNG)" \
-            || info "! не удалось поставить fonts-inter/libfontconfig1: PNG может выйти без текста или со съехавшими подписями"
-    fi
-
     # Окружение сервиса. Создаётся один раз и дальше правится руками — деплой его не трогает.
     if [ ! -f "$ENV_FILE" ]; then
         install -d -m 0755 "$(dirname "$ENV_FILE")"
@@ -148,17 +138,6 @@ publish() {
 
 write_units() {
     log "3/5 systemd-юниты"
-    # libSkiaSharp.so для linux-arm64 (3.119.x) собрана с неразрешёнными символами
-    # FT_Get_BDF_Property (freetype) и uuid_* (libuuid) и не линкуется с этими библиотеками:
-    # первый же вызов PNG убивает процесс «symbol lookup error». Подгружаем их заранее.
-    local preload=""
-    if [ "$(uname -m)" = "aarch64" ]; then
-        local libdir ft uuid
-        libdir="$(dirname "$(ldconfig -p | awk '/libfreetype\.so\.6 .*aarch64/{print $NF; exit}')")"
-        ft="$libdir/libfreetype.so.6"; uuid="$libdir/libuuid.so.1"
-        if [ -e "$ft" ] && [ -e "$uuid" ]; then preload="Environment=\"LD_PRELOAD=$ft $uuid\""
-        else info "! нет libfreetype6/libuuid1: PNG на arm64 уронит процесс"; fi
-    fi
     cat > "$SYSTEMD_DIR/$SERVICE.service" <<EOF
 [Unit]
 # Сгенерировано deploy/deploy.sh — правки затрутся следующим деплоем.
@@ -181,9 +160,8 @@ StateDirectory=mermaid-mcp
 Environment=Rendering__OutputDirectory=/var/lib/mermaid-mcp
 # Снаружи слушает только реверс-прокси; сервис — на loopback.
 Environment=ASPNETCORE_URLS=http://127.0.0.1:$PORT
-# Системному пользователю нужен записываемый HOME для кэшей dotnet / SkiaSharp.
+# Домашний каталог процесса .NET.
 Environment=HOME=$APP_DIR
-$preload
 Restart=always
 RestartSec=5
 # ASP.NET завершается штатно по SIGINT; SIGTERM для него — жёсткое убийство.

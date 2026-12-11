@@ -1,45 +1,154 @@
-mermaid.initialize({ startOnLoad: false, theme: 'dark' });
+const root = document.documentElement;
+const editor = document.getElementById('code');
+const examples = document.getElementById('examples');
+const theme = document.getElementById('theme-toggle');
+const canvas = document.getElementById('canvas');
+const status = document.getElementById('status');
+const svgButton = document.getElementById('export-svg');
+const pngButton = document.getElementById('export-png');
 
-// Re-run Mermaid on the fragment returned by HTMX into #canvas.
-document.body.addEventListener('htmx:afterSwap', (e) => {
-  if (e.target.id !== 'canvas') return;
-  const node = e.target.querySelector('.mermaid');
-  if (!node) return;
-  node.removeAttribute('data-processed');
-  mermaid.run({ nodes: [node] }).catch((err) => {
-    e.target.textContent = '';
-    const errDiv = document.createElement('div');
-    errDiv.className = 'diagram-error';
-    errDiv.textContent = String(err.message || err);
-    e.target.appendChild(errDiv);
-  });
+let previewUrl;
+let previewRequest;
+let exampleRequest;
+let pendingPreview;
+let previewInput;
+let exportingPng = false;
+
+function setStatus(message, error = false) {
+  status.textContent = message;
+  status.classList.toggle('diagram-error', error);
+}
+
+function updateExportButtons() {
+  svgButton.disabled = !previewInput;
+  pngButton.disabled = !previewInput || exportingPng;
+}
+
+function replacePreview(blob) {
+  canvas.replaceChildren();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = blob ? URL.createObjectURL(blob) : undefined;
+  if (!previewUrl) return;
+
+  const image = new Image();
+  image.src = previewUrl;
+  image.alt = 'Rendered diagram';
+  canvas.append(image);
+}
+
+async function requestImage(path, input, signal) {
+  const response = await fetch(path, { method: 'POST', body: input, signal });
+  if (!response.ok) {
+    const message = response.headers.get('content-type')?.startsWith('text/plain')
+      ? await response.text()
+      : `Rendering failed (${response.status}).`;
+    throw new Error(message);
+  }
+  return response.blob();
+}
+
+function queuePreview(delay = 0) {
+  clearTimeout(pendingPreview);
+  previewRequest?.abort();
+  previewInput = undefined;
+  updateExportButtons();
+  canvas.setAttribute('aria-busy', 'true');
+  pendingPreview = setTimeout(renderPreview, delay);
+}
+
+async function renderPreview() {
+  const controller = new AbortController();
+  previewRequest = controller;
+  if (!editor.value.trim()) {
+    replacePreview();
+    setStatus('Enter diagram source to preview it.');
+    canvas.setAttribute('aria-busy', 'false');
+    return;
+  }
+
+  const input = new URLSearchParams({ code: editor.value, theme: root.dataset.theme });
+  setStatus('Rendering…');
+  try {
+    const image = await requestImage('/render', input, controller.signal);
+    if (controller.signal.aborted) return;
+    replacePreview(image);
+    previewInput = input;
+    setStatus('');
+    updateExportButtons();
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    replacePreview();
+    setStatus(error.message, true);
+  } finally {
+    if (!controller.signal.aborted) canvas.setAttribute('aria-busy', 'false');
+  }
+}
+
+function download(url, filename) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+}
+
+svgButton.addEventListener('click', () => download(previewUrl, 'diagram.svg'));
+pngButton.addEventListener('click', async () => {
+  const input = previewInput;
+  exportingPng = true;
+  pngButton.textContent = 'Exporting PNG…';
+  updateExportButtons();
+  try {
+    const image = await requestImage('/render/png', input);
+    const url = URL.createObjectURL(image);
+    download(url, 'diagram.png');
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (input === previewInput) setStatus(error.message, true);
+  } finally {
+    exportingPng = false;
+    pngButton.textContent = 'Download PNG';
+    updateExportButtons();
+  }
 });
 
-// Theme toggle: swap data-theme and Mermaid theme.
-document.getElementById('theme-toggle').addEventListener('click', () => {
-  const root = document.documentElement;
-  const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  root.setAttribute('data-theme', next);
-  mermaid.initialize({ startOnLoad: false, theme: next === 'dark' ? 'dark' : 'default' });
-  htmx.trigger('#code', 'keyup');
+editor.addEventListener('input', () => {
+  exampleRequest?.abort();
+  examples.value = '';
+  queuePreview(300);
 });
 
-// Load code from ?code=<base64url> (preview links from the render_mermaid tool).
-(function loadFromQuery() {
-  const p = new URLSearchParams(location.search).get('code');
-  if (!p) return;
-  const b64 = p.replace(/-/g, '+').replace(/_/g, '/');
-  try { document.getElementById('code').value = decodeURIComponent(escape(atob(b64))); } catch { /* ignore */ }
-})();
+theme.addEventListener('click', () => {
+  const dark = root.dataset.theme !== 'dark';
+  root.dataset.theme = dark ? 'dark' : 'light';
+  theme.setAttribute('aria-pressed', String(dark));
+  queuePreview();
+});
 
-// Populate examples dropdown; loading one fills the textarea and re-renders.
-['flowchart'].forEach((t) => {
-  const opt = document.createElement('option'); opt.value = t; opt.textContent = t;
-  document.getElementById('examples').appendChild(opt);
+examples.addEventListener('change', async () => {
+  exampleRequest?.abort();
+  if (!examples.value) return;
+  const controller = new AbortController();
+  exampleRequest = controller;
+  try {
+    const response = await fetch('/examples/' + encodeURIComponent(examples.value), { signal: controller.signal });
+    if (!response.ok) throw new Error('Could not load the example.');
+    const code = await response.text();
+    if (controller.signal.aborted) return;
+    editor.value = code;
+    queuePreview();
+  } catch (error) {
+    if (!controller.signal.aborted) setStatus(error.message, true);
+  }
 });
-document.getElementById('examples').addEventListener('change', async (e) => {
-  if (!e.target.value) return;
-  const code = await (await fetch('/examples/' + e.target.value)).text();
-  document.getElementById('code').value = code;
-  htmx.trigger('#code', 'keyup');
-});
+
+const sharedCode = new URLSearchParams(location.search).get('code');
+if (sharedCode) {
+  try {
+    const base64 = sharedCode.replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+    editor.value = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    // Keep the default example when the shared link has invalid data.
+  }
+}
+queuePreview();

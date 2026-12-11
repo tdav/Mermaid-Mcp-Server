@@ -1,6 +1,9 @@
 using System.ComponentModel;
-using FoggyBalrog.MermaidDotNet.Flowchart.Model;
+using System.Globalization;
+using Meziantou.Framework.Diagrams;
+using Meziantou.Framework.Mermaid;
 using ModelContextProtocol.Server;
+using DiagramNode = Meziantou.Framework.Diagrams.FlowchartNode;
 
 namespace MermaidMcpServer.Mcp;
 
@@ -16,13 +19,14 @@ public sealed class DiagramBuilderTools
         [Description("Nodes: each has an Id (referenced by edges) and a display Label.")] FlowchartNode[] nodes,
         [Description("Edges: From/To reference node Ids; optional Label on the link.")] FlowchartEdge[] edges)
     {
-        var builder = global::FoggyBalrog.MermaidDotNet.Mermaid.Flowchart();
-        var map = new Dictionary<string, Node>(StringComparer.Ordinal);
+        var diagram = new FlowchartDiagram { Direction = DiagramDirection.TopToBottom };
+        var map = new Dictionary<string, DiagramNode>(StringComparer.Ordinal);
 
-        foreach (var n in nodes)
+        for (var index = 0; index < nodes.Length; index++)
         {
-            builder = builder.AddNode(n.Label, out var created);
-            map[n.Id] = created;
+            var node = nodes[index];
+            var id = "n" + index.ToString(CultureInfo.InvariantCulture);
+            map[node.Id] = diagram.AddNode(id, node.Label);
         }
 
         foreach (var e in edges)
@@ -30,11 +34,9 @@ public sealed class DiagramBuilderTools
             if (!map.TryGetValue(e.From, out var from) || !map.TryGetValue(e.To, out var to))
                 throw new ArgumentException($"Edge references unknown node id: {e.From} -> {e.To}");
 
-            builder = string.IsNullOrEmpty(e.Label)
-                ? builder.AddLink(from, to, out _)
-                : builder.AddLink(from, to, out _, e.Label);
+            diagram.AddEdge(from, to, string.IsNullOrEmpty(e.Label) ? null : e.Label);
         }
 
-        return builder.Build();
+        return MermaidWriter.Write(diagram);
     }
 }
